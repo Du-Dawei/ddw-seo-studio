@@ -339,7 +339,7 @@ export interface AiEnv {
   AI: Ai;
 }
 
-const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 
 export function parseJsonLoose(raw: string): any {
   if (!raw) return null;
