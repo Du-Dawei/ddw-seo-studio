@@ -296,35 +296,133 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 /* Site crawl                                                          */
 /* ------------------------------------------------------------------ */
 
+const CRAWL_UA = "DDWSEOBot/1.0 (+https://ddwadvisory.com)";
+const SKIP_EXT = /\.(xml|jpg|jpeg|png|svg|pdf|webp|gif|ico|css|js|zip|woff2?)$/i;
+
+async function fetchText(url: string): Promise<string | null> {
+  try {
+    const r = await fetch(url, { headers: { "user-agent": CRAWL_UA } });
+    if (!r.ok) return null;
+    return await r.text();
+  } catch {
+    return null;
+  }
+}
+
+function extractLocs(xml: string): string[] {
+  return [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1].trim());
+}
+
+/**
+ * Find page URLs from a sitemap. Tries robots.txt declarations first, then the
+ * common filenames (Astro emits /sitemap-index.xml), and follows one level of
+ * nested sitemap indexes.
+ */
+async function discoverFromSitemap(origin: string): Promise<{ urls: string[]; notes: string[] }> {
+  const notes: string[] = [];
+  const candidates: string[] = [];
+
+  const robots = await fetchText(`${origin}/robots.txt`);
+  if (robots) {
+    for (const m of robots.matchAll(/^\s*sitemap:\s*(\S+)/gim)) candidates.push(m[1].trim());
+  }
+
+  for (const p of ["/sitemap.xml", "/sitemap-index.xml", "/sitemap_index.xml", "/sitemap-0.xml"]) {
+    candidates.push(origin + p);
+  }
+
+  const seen = new Set<string>();
+  const pageUrls: string[] = [];
+
+  for (const c of [...new Set(candidates)]) {
+    if (seen.has(c)) continue;
+    seen.add(c);
+
+    const xml = await fetchText(c);
+    if (!xml) continue;
+    const locs = extractLocs(xml);
+    if (locs.length === 0) continue;
+
+    if (/<sitemapindex/i.test(xml)) {
+      for (const child of locs.slice(0, 10)) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        const childXml = await fetchText(child);
+        if (childXml) pageUrls.push(...extractLocs(childXml));
+      }
+      notes.push(`sitemap index at ${c} (${locs.length} child sitemap(s))`);
+    } else {
+      pageUrls.push(...locs);
+      notes.push(`sitemap at ${c} (${locs.length} URL(s))`);
+    }
+
+    if (pageUrls.length > 0) break;
+  }
+
+  return { urls: pageUrls, notes };
+}
+
+/** Fallback for sites with no sitemap: breadth-first crawl of internal links. */
+async function discoverFromLinks(origin: string, max = 60): Promise<{ urls: string[]; notes: string[] }> {
+  const norm = (u: string) => u.replace(/\/+$/, "");
+  const start = norm(origin);
+  const queue: string[] = [start];
+  const seen = new Set<string>();
+  const found: string[] = [];
+
+  while (queue.length > 0 && found.length < max) {
+    const url = queue.shift()!;
+    if (seen.has(url)) continue;
+    seen.add(url);
+
+    const html = await fetchText(url);
+    if (!html) continue;
+    found.push(url);
+
+    for (const m of html.matchAll(/<a\s[^>]*href=["']([^"'#]+)["']/gi)) {
+      const href = m[1].trim();
+      if (!href || /^(mailto:|tel:|javascript:)/i.test(href)) continue;
+      let abs: string;
+      try {
+        abs = norm(new URL(href, url).toString().split("#")[0]);
+      } catch {
+        continue;
+      }
+      if (!abs.startsWith(start) || SKIP_EXT.test(abs)) continue;
+      if (!seen.has(abs) && !queue.includes(abs)) queue.push(abs);
+    }
+  }
+
+  return {
+    urls: found,
+    notes: [`no sitemap found — discovered ${found.length} page(s) by following internal links`],
+  };
+}
+
 async function runScan(env: Env) {
-  const origin = env.SITE_ORIGIN.replace(/\/$/, "");
+  const origin = env.SITE_ORIGIN.replace(/\/+$/, "");
   const notes: string[] = [];
 
   const ins = await env.DB.prepare("INSERT INTO scans (status) VALUES ('running')").run();
   const scanId = ins.meta?.last_row_id;
 
-  let locs: string[] = [];
-  try {
-    const res = await fetch(`${origin}/sitemap.xml`, {
-      headers: { "user-agent": "DDWSEOBot/1.0 (+https://ddwadvisory.com)" },
-    });
-    if (res.ok) {
-      const xml = await res.text();
-      locs = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1]);
-    } else {
-      notes.push(`sitemap.xml returned HTTP ${res.status}`);
-    }
-  } catch {
-    notes.push("sitemap.xml could not be fetched");
+  const sm = await discoverFromSitemap(origin);
+  notes.push(...sm.notes);
+  let locs = sm.urls;
+
+  if (locs.length === 0) {
+    const lk = await discoverFromLinks(origin, 60);
+    notes.push(...lk.notes);
+    locs = lk.urls;
   }
 
-  locs = [...new Set(locs)]
-    .filter((u) => u.startsWith(origin) && !/\.(xml|jpg|jpeg|png|svg|pdf|webp|gif|ico|css|js)$/i.test(u))
+  locs = [...new Set(locs.map((u) => u.replace(/\/+$/, "")))]
+    .filter((u) => u.startsWith(origin) && !SKIP_EXT.test(u))
     .slice(0, 60);
 
   if (locs.length === 0) {
     locs = [`${origin}/`];
-    notes.push("no sitemap entries — indexed the homepage only");
+    notes.push("nothing discovered — indexed the homepage only");
   }
 
   let indexed = 0;
