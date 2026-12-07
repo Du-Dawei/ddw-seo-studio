@@ -339,7 +339,7 @@ export interface AiEnv {
   AI: Ai;
 }
 
-const AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
 
 export function parseJsonLoose(raw: string): any {
   if (!raw) return null;
@@ -377,7 +377,7 @@ export async function aiEnrich(
 Rules:
 - zhTwTerms must be Traditional Chinese (Taiwan) phrasing, never Simplified, and must be terms Taiwanese manufacturers actually search for.
 - Return 6-10 suggestedKeywords, mixing English and Traditional Chinese.
-- gaps = topics the post should cover in order to rank but currently does not.
+- gaps = topics the post should cover in order to rank, PLUS include 1 item formatted as "YouTube Title gaps = topics the post should cover in order to rank, PLUS include 1 item formatted as "YouTube Title gaps = topics the post should cover in order to rank but currently does not. Hook: <engaging title + 15-sec hook in the detected language>" and 1 item formatted as "YouTube Description gaps = topics the post should cover in order to rank but currently does not. Tags: <2-line summary + 6 comma-separated tags>". Hook: <engaging title + 15-sec hook in the detected language>" and 1 item formatted as "YouTube Description gaps = topics the post should cover in order to rank, PLUS include 1 item formatted as "YouTube Title gaps = topics the post should cover in order to rank but currently does not. Hook: <engaging title + 15-sec hook in the detected language>" and 1 item formatted as "YouTube Description gaps = topics the post should cover in order to rank but currently does not. Tags: <2-line summary + 6 comma-separated tags>". Tags: <2-line summary + 6 comma-separated tags>".
 - metaDescription must be 120-160 characters.
 - cluster must be exactly one of: US Market Entry, Sales & Distribution, Office & Entity Setup, Trade Compliance, Supply Chain, Manufacturing Capability, Training.
 
